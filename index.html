@@ -96,7 +96,7 @@ kbd{display:inline-block;min-width:24px;padding:1px 6px;margin-right:4px;border-
 #chatlog{display:flex;flex-direction:column;align-items:flex-start;gap:4px;opacity:0;transition:opacity .8s}
 #chatlog.show{opacity:1;transition:opacity .15s}
 #chatlog div{background:#141a30d9;color:#fff;padding:5px 10px;border-radius:10px;max-width:100%;overflow-wrap:anywhere}
-#modpanel{max-height:160px;overflow-y:auto;margin-top:8px}#modpanel div{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}#modpanel button{width:auto;flex:none;margin:0;padding:5px 12px;font-size:13px}
+#modpanel select{width:auto;flex:none;margin:0 0 0 auto;padding:4px 6px;font-size:13px}#modpanel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}#modpanel{max-height:220px;overflow-y:auto;margin-top:8px}#modpanel div{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}#modpanel button{width:auto;flex:none;margin:0;padding:5px 12px;font-size:13px}
 #chatlog em{font:900 11px system-ui;margin-right:6px}#chatlog b{color:var(--ice);margin-right:6px}#chatlog div.mine b{color:#ffcb3d}
 #chatin{display:none;pointer-events:auto;box-sizing:border-box;width:100%;margin-top:6px;padding:9px 12px;font:inherit;font-size:16px;color:#fff;background:#141a30f2;border:2px solid var(--ice);border-radius:12px;outline:none;user-select:text}
 #chatbtn{position:fixed;left:16px;bottom:74px;display:none;z-index:6;font-size:18px;padding:8px 12px}
@@ -956,7 +956,7 @@ const plateAt=o=>PLATE_X.findIndex(x=>Math.abs(o.x-x)<PLATE_HALF&&Math.abs(o.z-P
 const COLORS=[0x4da3ff,0xff6b9d,0x9be15d,0xc08bff,0xffffff,0x3fe0d0,0xff9f43,0xfeca57];
 const hash=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
 /* ---------- titles: unlocked with a code. Only scrambled forms of the codes are kept in here ---------- */
-const TITLES={owner:{text:'OWNER',icon:'👑',color:'#ffcb3d',check:'0f2631ca92c136'},mod:{text:'MOD',icon:'🛡️',color:'#5ee08a',check:'0bf95f01b8bb55'},og:{text:'OG',icon:'⭐',color:'#d3a6ff',check:'02ce7342990f03'}};
+const TITLES={owner:{text:'OWNER',icon:'👑',color:'#ffcb3d',check:'0f2631ca92c136'},head:{text:'HEAD MOD',icon:'🔱',color:'#ff8a5c',check:'192d9fabf34c78',grant:'18e3cd12e88650'},mod:{text:'MOD',icon:'🛡️',color:'#5ee08a',check:'0bf95f01b8bb55',grant:'154922fc3959e5'},og:{text:'OG',icon:'⭐',color:'#d3a6ff',check:'02ce7342990f03',grant:'18dacf5a84c87d'}};
 function scramble(t,seed){
   let a=0xdeadbeef^seed,b=0x41c6ce57^seed;
   for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}
@@ -965,7 +965,9 @@ function scramble(t,seed){
 }
 const titleToken=code=>{const t=String(code).toUpperCase().replace(/\s+/g,'');return scramble(t,1)+scramble(t,2)};
 // which title a token is good for, if any
-const titleFor=token=>{if(typeof token!=='string'||token.length!==28)return null;const c=scramble(token,3);return Object.keys(TITLES).find(k=>TITLES[k].check===c)||null};
+const titleFor=token=>{if(typeof token!=='string'||token.length!==28)return null;const c=scramble(token,3);return Object.keys(TITLES).find(k=>TITLES[k].check===c||TITLES[k].grant===c)||null};
+// what the owner hands out to give someone a title without telling them a code
+const grantToken=(ownerToken,k)=>scramble(ownerToken+':'+k,4)+scramble(ownerToken+':'+k,5);
 let myToken='';try{myToken=localStorage.getItem('bt-title')||''}catch(e){}
 if(!titleFor(myToken))myToken='';
 const titleOf=id=>titleFor(id===myId?myToken:(peers.find(p=>p.peer===id&&!p.sameTab)||{presence:{}}).presence.title);
@@ -1209,65 +1211,153 @@ const myName=()=>name.trim()||'Player '+(hash(myId)%90+10);
 const num=(v,d)=>Number.isFinite(v)?Math.max(-HALF,Math.min(HALF,v)):d;
 
 function others(){return peers.filter(p=>p.kind==='viewer'&&!p.sameTab&&p.presence.bt===1&&!p.presence.srv&&!isBanned(p.presence))}
-/* ---------- bans: owners and mods keep a list. A banned player's own game remembers it, so it holds after they leave ---------- */
-const RANK={owner:2,mod:1};
+/* ---------- bans and titles ----------
+   Ranks: owner 3, head mod 2, mod 1. Mods ban and unban, nothing else. A ban can be lifted by whoever made it,
+   by anyone ranked above them, or by an owner. A banned player's own game remembers it, so it holds after everyone leaves. */
+const RANK={owner:3,head:2,mod:1};
 const rankOf=token=>RANK[titleFor(token)]||0;
-let myDid='',myBans=[],myFreed=[],bannedBy=0; // bannedBy: rank of whoever banned this browser, 0 if nobody
-try{myDid=localStorage.getItem('bt-did')||'';myBans=JSON.parse(localStorage.getItem('bt-bans'))||[];bannedBy=+localStorage.getItem('bt-banned')||0;myFreed=JSON.parse(localStorage.getItem('bt-freed'))||[]}catch(e){}
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let myDid='';try{myDid=localStorage.getItem('bt-did')||''}catch(e){}
 if(!myDid){myDid=Math.random().toString(36).slice(2,12);try{localStorage.setItem('bt-did',myDid)}catch(e){}}
-myBans=(Array.isArray(myBans)?myBans:[]).filter(b=>b&&typeof b.d==='string'&&typeof b.n==='string').slice(-40);
-myFreed=(Array.isArray(myFreed)?myFreed:[]).filter(d=>typeof d==='string').slice(-40);
-const freedIds=()=>rankOf(myToken)&&myFreed.length?myFreed:undefined;
-const banIds=()=>rankOf(myToken)&&myBans.length?myBans.map(b=>b.d):undefined;
-// you can only ban someone ranked below you: owners can ban mods, mods cannot ban each other or an owner
-function banned(did,rank){
-  if(typeof did!=='string')return false;
-  if(rankOf(myToken)>rank&&myBans.some(b=>b.d===did))return true;
-  return[...peers,...hubPeers].some(p=>!p.sameTab&&Array.isArray(p.presence.bans)&&p.presence.bans.includes(did)&&rankOf(p.presence.title)>rank);
+const rec=a=>Array.isArray(a)&&Number.isFinite(a[0])&&Number.isFinite(a[1])&&typeof a[2]==='string'?{r:a[0],t:a[1],by:a[2]}:null;
+const wire=x=>x?[x.r,x.t,x.by]:0;
+let myActs=load('bt-acts',null);                 // bans and unbans I made: {d, on, t, n}
+if(!Array.isArray(myActs))myActs=load('bt-bans',[]).map(b=>({d:b&&b.d,on:1,t:1,n:b&&b.n})); // lists from before head mods
+myActs=myActs.filter(a=>a&&typeof a.d==='string'&&Number.isFinite(a.t)).slice(-40);
+let myBan=load('bt-ban',null),myLift=load('bt-lift',null); // the ban held against this browser, and the last one lifted
+if(!myBan&&+load('bt-banned',0))myBan={r:+load('bt-banned',0)>1?3:1,t:1,by:''};
+let book=load('bt-book',{});                     // bans by other staff that I have seen, so they can be lifted later
+const online=()=>[...(room?peers:[]),...hubPeers].filter(p=>!p.sameTab&&p.presence);
+const beats=(u,b)=>u.t>b.t&&(u.r>=3||u.r>b.r||u.by===b.by||(!b.by&&u.r>=b.r));
+function evidence(d){
+  const bans=[],lifts=[],rank=rankOf(myToken);
+  if(rank)for(const a of myActs)if(a.d===d)(a.on?bans:lifts).push({r:rank,t:a.t,by:myDid});
+  const own=(ban,lift)=>{if(ban)bans.push(ban);if(lift)lifts.push(lift)};
+  for(const p of online()){
+    const q=p.presence,r=rankOf(q.title);
+    if(r&&Array.isArray(q.acts))for(const a of q.acts)if(Array.isArray(a)&&a[0]===d&&Number.isFinite(a[2]))(a[1]?bans:lifts).push({r,t:a[2],by:String(q.did)});
+    if(q.did===d)own(rec(q.ban),rec(q.lift));
+  }
+  if(d===myDid)own(myBan,myLift);
+  else if(rank&&Object.prototype.hasOwnProperty.call(book,d))bans.push(book[d]);
+  return{bans,lifts};
 }
+// the bans still in force against someone, strongest first
+function standing(d){
+  const{bans,lifts}=evidence(d);
+  return bans.filter(b=>!lifts.some(u=>beats(u,b))).sort((a,b)=>b.r-a.r||b.t-a.t);
+}
+// you can only be banned by someone ranked above you
+const banned=(did,rank)=>{if(typeof did!=='string')return false;const b=standing(did)[0];return!!b&&b.r>rank};
 const isBanned=q=>banned(q.did,rankOf(q.title));
-// the highest rank that is banning this browser right now, among the people online
-function liveBan(){
-  let top=0;
-  for(const p of[...(room?peers:[]),...hubPeers])if(!p.sameTab&&Array.isArray(p.presence.bans)&&p.presence.bans.includes(myDid))top=Math.max(top,rankOf(p.presence.title));
-  return top>rankOf(myToken)?top:0;
-}
-// remember a ban, and forget it only when someone of that rank or higher unbans this browser
+const changed=()=>{lastSend=0;hubSent=''};
+// remember a ban against this browser, and forget it only when someone allowed to lifts it
 function keepBan(){
-  const live=liveBan();let next=Math.max(bannedBy,live);
-  if(!live&&next&&[...(room?peers:[]),...hubPeers].some(p=>!p.sameTab&&Array.isArray(p.presence.freed)&&p.presence.freed.includes(myDid)&&rankOf(p.presence.title)>=next))next=0;
-  if(next===bannedBy)return;
-  if(!next)netSay('You have been unbanned.');
-  bannedBy=next;try{localStorage.setItem('bt-banned',next)}catch(e){}
+  const{bans,lifts}=evidence(myDid),top=standing(myDid)[0]||null;
+  const lifted=lifts.filter(u=>bans.some(b=>beats(u,b))).sort((a,b)=>b.r-a.r||b.t-a.t)[0];
+  if(JSON.stringify(wire(top))===JSON.stringify(wire(myBan)))return;
+  if(myBan&&!top)netSay('You have been unbanned.');
+  myBan=top&&{r:top.r,t:top.t,by:top.by};save('bt-ban',myBan);
+  if(lifted){myLift={r:lifted.r,t:lifted.t,by:lifted.by};save('bt-lift',myLift)}
+  save('bt-banned',0);changed();
 }
-const amBanned=()=>{keepBan();return bannedBy>rankOf(myToken)};
-const BAN_NOTE='You have been banned by an owner or mod.';
-function setBans(list){
-  const gone=myBans.map(b=>b.d).filter(d=>!list.some(b=>b.d===d));
-  myFreed=[...myFreed.filter(d=>!gone.includes(d)&&!list.some(b=>b.d===d)),...gone].slice(-40);
-  try{localStorage.setItem('bt-freed',JSON.stringify(myFreed))}catch(e){}
-  myBans=list.slice(-40);lastSend=0;hubSent='';
-  try{localStorage.setItem('bt-bans',JSON.stringify(myBans))}catch(e){}
+const amBanned=()=>{keepBan();return!!myBan&&myBan.r>rankOf(myToken)};
+const BAN_NOTE='You have been banned by a moderator or owner.';
+const nameOf=d=>{const p=online().find(p=>p.presence.did===d);return p?String(p.presence.name||p.presence.ln||'Player').slice(0,12):''};
+function act(d,on,n){
+  const{bans,lifts}=evidence(d),t=Math.max(Date.now(),...[...bans,...lifts].map(x=>x.t+1));
+  myActs=[...myActs.filter(a=>a.d!==d),{d,on,t,n:String(n||'Player').slice(0,12)}].slice(-40);
+  delete book[d];save('bt-acts',myActs);save('bt-book',book);changed();
+}
+// keep my list and my notes about other bans up to date
+function tidyBans(){
+  const rank=rankOf(myToken);if(!rank)return;
+  const kept=myActs.filter(a=>!a.on||!evidence(a.d).lifts.some(u=>beats(u,{r:rank,t:a.t,by:myDid})));
+  if(kept.length!==myActs.length){myActs=kept;save('bt-acts',myActs);changed()}
+  const seen=new Set(Object.keys(book));
+  for(const p of online()){
+    const q=p.presence;
+    if(rankOf(q.title)&&Array.isArray(q.acts))for(const a of q.acts)if(Array.isArray(a)&&a[1]&&typeof a[0]==='string')seen.add(a[0]);
+    if(q.ban&&typeof q.did==='string')seen.add(q.did);
+  }
+  let dirty=false;
+  for(const d of seen){
+    if(d===myDid||d==='__proto__')continue;
+    const b=standing(d).find(x=>x.by!==myDid),old=Object.prototype.hasOwnProperty.call(book,d)?book[d]:null;
+    if(!b){if(old){delete book[d];dirty=true}continue}
+    let n=nameOf(d)||(old&&old.n)||'';
+    if(!n)for(const p of online())for(const a of Array.isArray(p.presence.acts)?p.presence.acts:[])if(Array.isArray(a)&&a[0]===d&&a[3])n=String(a[3]).slice(0,12);
+    const next={r:b.r,t:b.t,by:b.by,n};
+    if(JSON.stringify(next)!==JSON.stringify(old)){book[d]=next;dirty=true}
+  }
+  if(dirty){for(const d of Object.keys(book).slice(0,-40))delete book[d];save('bt-book',book)}
+}
+/* titles the owner gives or takes away: each one is addressed to a browser */
+let myGrants=load('bt-grants',[]),grantSeen=+load('bt-grant',0),revoked=!!load('bt-revoked',0);
+function grant(d,key){
+  if(titleFor(myToken)!=='owner')return;
+  const old=myGrants.find(g=>g[0]===d),t=Math.max(Date.now(),old?old[2]+1:0);
+  myGrants=[...myGrants.filter(g=>g[0]!==d),[d,key?grantToken(myToken,key):'',t]].slice(-24);
+  save('bt-grants',myGrants);changed();
+}
+function takeGrants(){
+  if(titleFor(myToken)==='owner')return;
+  for(const p of hubPeers){
+    const q=p.presence;if(p.sameTab||titleFor(q.title)!=='owner'||!Array.isArray(q.gr))continue;
+    for(const g of q.gr){
+      if(!Array.isArray(g)||g[0]!==myDid||!(g[2]>grantSeen))continue;
+      const key=titleFor(g[1]);if(key==='owner'||g[1]&&!key)continue;
+      grantSeen=g[2];myToken=key?g[1]:'';revoked=!key;
+      save('bt-grant',grantSeen);save('bt-revoked',revoked?1:0);try{localStorage.setItem('bt-title',myToken)}catch(e){}
+      netSay(key?'The owner gave you the '+TITLES[key].text+' title.':'The owner removed your title.');
+      changed();showTitle();
+    }
+  }
 }
 let banShown='',banAsk='';
-// the buttons in the lobby menu, and throwing yourself out if you are the one banned
+// the controls in the lobby menu, and throwing yourself out if you are the one banned
 function banTick(){
+  takeGrants();
   if(amBanned()&&room){leaveLobby();show_('play');netSay(BAN_NOTE);return}
-  const rank=rankOf(myToken),box=$('modpanel');
-  const here=rank&&room?others().filter(p=>typeof p.presence.did==='string'&&rankOf(p.presence.title)<rank).map(p=>[p.presence.did,String(p.presence.name||'Player').slice(0,12)]):[];
-  const sig=JSON.stringify([rank,here,rank?myBans:0,banAsk]);
+  tidyBans();
+  const rank=rankOf(myToken),owner=rank===3,box=$('modpanel');
+  const here=new Map(),out=[];
+  if(rank&&room){
+    // the owner sees everyone online; mods see who is in their lobby
+    for(const p of owner?online():others()){
+      const q=p.presence,d=q.did;
+      if(q.bt!==1||q.srv||typeof d!=='string'||d===myDid||here.has(d)||isBanned(q)||rankOf(q.title)>=rank)continue;
+      here.set(d,[d,String(q.name||q.ln||'Player').slice(0,12),titleFor(q.title)||'']);
+    }
+    const ids=new Set([...myActs.filter(a=>a.on).map(a=>a.d),...Object.keys(book)]);
+    if(owner)for(const p of online())if(p.presence.ban&&typeof p.presence.did==='string')ids.add(p.presence.did);
+    for(const d of ids){
+      const st=standing(d);if(d===myDid||!st.length||here.has(d))continue;
+      if(!st.every(b=>beats({r:rank,t:Infinity,by:myDid},b)))continue; // only show the ones I may lift
+      const a=myActs.find(a=>a.d===d);
+      out.push([d,nameOf(d)||a&&a.n||Object.prototype.hasOwnProperty.call(book,d)&&book[d].n||'Player']);
+    }
+  }
+  const list=[...here.values()],sig=JSON.stringify([rank,list,out,banAsk]);
   if(sig===banShown)return;banShown=sig;
-  box.textContent='';box.style.display=here.length||rank&&myBans.length?'':'none';
-  const row=(name,words,click)=>{
-    const r=document.createElement('div'),who=document.createElement('span'),b=document.createElement('button');
-    who.textContent=name;b.textContent=words;b.className='alt';b.addEventListener('click',()=>{b.blur();click()});
-    r.appendChild(who);r.appendChild(b);box.appendChild(r);
-  };
-  for(const[d,n]of here)row(n,banAsk===d?'Tap again to ban':'Ban',()=>{
-    if(banAsk!==d){banAsk=d;return}
-    banAsk='';setBans([...myBans.filter(b=>b.d!==d),{d,n}]);
-  });
-  if(rank)for(const{d,n}of myBans)row(n+' (banned)','Unban',()=>setBans(myBans.filter(b=>b.d!==d)));
+  box.textContent='';box.style.display=list.length||out.length?'':'none';
+  const el=(tag,words)=>{const e=document.createElement(tag);e.textContent=words;return e};
+  const button=(r,words,click)=>{const b=el('button',words);b.className='alt';b.addEventListener('click',()=>{b.blur();click()});r.appendChild(b)};
+  for(const[d,n,key]of list){
+    const r=el('div',''),t=TITLES[key];r.appendChild(el('span',(t?t.icon+' ':'')+n));
+    if(owner&&key!=='owner'){
+      const s=el('select','');s.setAttribute('aria-label','Title for '+n);
+      for(const k of['','og','mod','head']){const o=el('option',k?TITLES[k].text:'No title');o.value=k;s.appendChild(o)}
+      s.value=key;s.addEventListener('change',()=>{s.blur();grant(d,s.value)});r.appendChild(s);
+    }
+    button(r,banAsk===d?'Tap again to ban':'Ban',()=>{
+      if(banAsk!==d){banAsk=d;return}
+      banAsk='';act(d,1,n);
+    });
+    box.appendChild(r);
+  }
+  for(const[d,n]of out){const r=el('div','');r.appendChild(el('span',n+' (banned)'));button(r,'Unban',()=>act(d,0,n));box.appendChild(r)}
 }
 // only the self-hosted server build sets these flags, so nobody can pose as the server elsewhere
 const SERVER=!!window.btServer; // this copy is the server itself
@@ -2023,10 +2113,11 @@ function setTitle(){
   if(typed){
     const token=titleToken(typed);
     if(!titleFor(token))return showTitle('That code did not match a title.');
+    if(revoked&&titleFor(token)!=='owner')return showTitle('The owner removed your title.');
     myToken=token;
   }else myToken='';
   $('titlecode').value='';try{localStorage.setItem('bt-title',myToken)}catch(x){}
-  lastSend=0;showTitle();
+  changed();showTitle();
 }
 $('titleset').addEventListener('click',setTitle);
 $('titlecode').addEventListener('input',()=>showTitle());
@@ -2162,10 +2253,11 @@ function leaveLobby(){
   show_('main');
 }
 let hubSent='';
+const wireActs=()=>rankOf(myToken)?myActs.slice(-16).map(a=>[a.d,a.on,a.t,a.n]):0;
 // tell the hub which lobby you are in, only when that changes
 function announce(){
   if(!hub)return;
-  const info={bt:1,lc:room?lobbyCode:null,ln:myName(),ph:game.phase,j:joinedAt,did:myDid,title:myToken||undefined,bans:banIds(),freed:freedIds()},sig=JSON.stringify(info);
+  const info={bt:1,lc:room?lobbyCode:null,ln:myName(),ph:game.phase,j:joinedAt,did:myDid,title:myToken||'',acts:wireActs(),ban:wire(myBan),lift:wire(myLift),gr:titleFor(myToken)==='owner'?myGrants:0},sig=JSON.stringify(info);
   if(sig===hubSent)return;hubSent=sig;hub.presence(info).catch(()=>{});
 }
 function valid(g){return g&&Array.isArray(g.ids)&&Array.isArray(g.alive)&&g.ids.length<=16&&g.names&&g.pos&&g.ids.every(i=>typeof i==='string'&&g.pos[i])}
@@ -2236,7 +2328,14 @@ function send(now){
     const props=game.props.map(q=>({...q,x:r2(q.x),z:r2(q.z),t:r2(q.t)})),cds={};for(const id in game.cds)cds[id]=r2(game.cds[id]);
     g={...game,burn:{},noteT:r2(game.noteT||0),fx:f,cds,props,pos:p,fuse:r2(game.fuse),clock:r2(game.clock||0),t:r2(game.t),safeT:r2(game.safeT),frz:r2(game.frz||0)};
   }
-  room.presence({bt:1,j:joinedAt,rd:ready,name:myName(),look:myLook,x:r2(me.x),y:r2(me.y),z:r2(me.z),ry:r2(me.ry),cast:me.cast||null,chat:chatMine,title:myToken||undefined,did:myDid,bans:banIds(),freed:freedIds(),bots:+$('bots').value,srv:SERVER?1:undefined,n:game.n,hidden:document.hidden,start:startReq||null,g}).catch(()=>{});
+  sendPresence({bt:1,j:joinedAt,rd:ready,name:myName(),look:myLook,x:r2(me.x),y:r2(me.y),z:r2(me.z),ry:r2(me.ry),cast:me.cast||null,chat:chatMine,title:myToken||'',did:myDid,acts:wireActs(),ban:wire(myBan),lift:wire(myLift),bots:+$('bots').value,srv:SERVER?1:undefined,n:game.n,hidden:document.hidden,start:startReq||null,g});
+}
+// presence has a 4 KiB limit and is refused whole above it, so the extras give way before the match does
+function sendPresence(o){
+  const size=()=>encodeURIComponent(JSON.stringify(o)).replace(/%../g,"x").length; // bytes
+  while(size()>3900&&o.acts&&o.acts.length)o.acts=o.acts.slice(1);
+  if(size()>3900)o.chat=o.chat.slice(-1);
+  room.presence(o).catch(()=>{});
 }
 
 /* ---------- loop ---------- */
